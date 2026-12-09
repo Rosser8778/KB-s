@@ -1,3 +1,6 @@
+#replace zip with the proper locations this does not handle licensing and needs the installer packages packed into the zip with the bat file
+#DO NOT USE EXPERIMENTAL AND NEEDS TESTING
+
 
 #requires -version 5.1
 
