@@ -1,3 +1,9 @@
+#EXPERIMENTAL DO NOT USE NEEDS TESTING AND REMOVAL OF IMMYBOT INTEGRATION
+
+#Base install
+Install-AutoDeskProduct @PsBoundParameters
+
+
 if (-not $method) { $method = 'test' }
 
 # Keyed by the names in the task dropdowns, which can't show a label separate from the value.
