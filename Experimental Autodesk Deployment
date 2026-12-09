@@ -1,0 +1,389 @@
+
+#requires -version 5.1
+
+<#
+    Autodesk Software Deployment
+    Compatible: Windows PowerShell 5.1
+    Run as: Administrator / SYSTEM
+
+    Applications:
+      - Revit 2024
+      - Revit 2025
+      - Revit 2026
+      - AutoCAD
+      - AutoCAD LT
+      - Navisworks Manage
+
+    Each download URL must point to a ZIP containing
+    the complete Autodesk Custom Install deployment folder.
+
+    The ZIP must contain:
+      - Install_<DeploymentName>.bat
+      - image folder
+      - Deployment configuration files
+#>
+
+# ==========================================================
+# CONFIGURATION
+# ==========================================================
+
+$BasePath = "C:\AutodeskDeploy"
+$DownloadPath = Join-Path $BasePath "Downloads"
+$ExtractPath = Join-Path $BasePath "Packages"
+$LogPath = Join-Path $BasePath "Logs"
+
+# Skip applications that are already installed
+$SkipInstalled = $true
+
+# Set to $true to continue even if a product installation fails
+$ContinueOnFailure = $true
+
+# ==========================================================
+# APPLICATION CONFIGURATION
+# ==========================================================
+
+$Installers = @(
+
+    @{
+        Name = "Revit 2024"
+        Version = "2024"
+        DetectionPattern = "^Autodesk Revit 2024"
+        DownloadUrl = "INSERT_REVIT_2024_ZIP_URL"
+        FileName = "Revit2024.zip"
+    },
+
+    @{
+        Name = "Revit 2025"
+        Version = "2025"
+        DetectionPattern = "^Autodesk Revit 2025"
+        DownloadUrl = "INSERT_REVIT_2025_ZIP_URL"
+        FileName = "Revit2025.zip"
+    },
+
+    @{
+        Name = "Revit 2026"
+        Version = "2026"
+        DetectionPattern = "^Autodesk Revit 2026"
+        DownloadUrl = "INSERT_REVIT_2026_ZIP_URL"
+        FileName = "Revit2026.zip"
+    },
+
+    @{
+        Name = "AutoCAD"
+        Version = "2027"
+        DetectionPattern = "^Autodesk AutoCAD 2027"
+        DownloadUrl = "INSERT_AUTOCAD_ZIP_URL"
+        FileName = "AutoCAD.zip"
+    },
+
+    @{
+        Name = "AutoCAD LT"
+        Version = "2027"
+        DetectionPattern = "^Autodesk AutoCAD LT 2027"
+        DownloadUrl = "INSERT_AUTOCAD_LT_ZIP_URL"
+        FileName = "AutoCADLT.zip"
+    },
+
+    @{
+        Name = "Navisworks Manage"
+        Version = "2027"
+        DetectionPattern = "^Autodesk Navisworks Manage 2027"
+        DownloadUrl = "INSERT_NAVISWORKS_MANAGE_ZIP_URL"
+        FileName = "NavisworksManage.zip"
+    }
+
+)
+
+# ==========================================================
+# INITIALIZATION
+# ==========================================================
+
+$ErrorActionPreference = "Stop"
+
+New-Item -ItemType Directory -Path $BasePath -Force | Out-Null
+New-Item -ItemType Directory -Path $DownloadPath -Force | Out-Null
+New-Item -ItemType Directory -Path $ExtractPath -Force | Out-Null
+New-Item -ItemType Directory -Path $LogPath -Force | Out-Null
+
+$MainLog = Join-Path $LogPath (
+    "Autodesk-Deployment-{0}.log" -f (Get-Date -Format "yyyyMMdd-HHmmss")
+)
+
+function Write-Log {
+    param(
+        [string]$Message,
+        [string]$Level = "INFO"
+    )
+
+    $Entry = "{0} [{1}] {2}" -f `
+        (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $Level, $Message
+
+    Add-Content -Path $MainLog -Value $Entry
+    Write-Output $Entry
+}
+
+# ==========================================================
+# ADMINISTRATOR CHECK
+# ==========================================================
+
+$Identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$Principal = New-Object Security.Principal.WindowsPrincipal($Identity)
+
+if (-not $Principal.IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator
+)) {
+    Write-Log "Script must run elevated." "ERROR"
+    exit 1
+}
+
+# ==========================================================
+# REGISTRY INSTALLATION DETECTION
+# ==========================================================
+
+function Test-ApplicationInstalled {
+    param(
+        [string]$Pattern
+    )
+
+    $RegistryPaths = @(
+        "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*",
+        "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*"
+    )
+
+    foreach ($Path in $RegistryPaths) {
+
+        $Applications = Get-ItemProperty -Path $Path `
+            -ErrorAction SilentlyContinue
+
+        foreach ($Application in $Applications) {
+
+            if ($Application.DisplayName -match $Pattern) {
+                return $true
+            }
+        }
+    }
+
+    return $false
+}
+
+# ==========================================================
+# DOWNLOAD AND INSTALL
+# ==========================================================
+
+$Results = @()
+
+# Use TLS 1.2 for downloads
+[Net.ServicePointManager]::SecurityProtocol = `
+    [Net.SecurityProtocolType]::Tls12
+
+foreach ($Installer in $Installers) {
+
+    $Name = $Installer.Name
+    $PackageName = $Installer.FileName
+    $DownloadUrl = $Installer.DownloadUrl
+
+    Write-Log "========================================"
+    Write-Log "Processing: $Name"
+
+    try {
+
+        # --------------------------------------------------
+        # CHECK INSTALLATION
+        # --------------------------------------------------
+
+        if ($SkipInstalled -and
+            (Test-ApplicationInstalled -Pattern $Installer.DetectionPattern)) {
+
+            Write-Log "$Name is already installed. Skipping."
+
+            $Results += [PSCustomObject]@{
+                Application = $Name
+                Status = "Already Installed"
+                ExitCode = 0
+            }
+
+            continue
+        }
+
+        # --------------------------------------------------
+        # VALIDATE URL
+        # --------------------------------------------------
+
+        if ([string]::IsNullOrWhiteSpace($DownloadUrl) -or
+            $DownloadUrl -like "INSERT_*") {
+
+            throw "Download URL has not been configured."
+        }
+
+        # --------------------------------------------------
+        # DOWNLOAD
+        # --------------------------------------------------
+
+        $PackageFile = Join-Path $DownloadPath $PackageName
+
+        Write-Log "Downloading $Name"
+
+        Invoke-WebRequest `
+            -Uri $DownloadUrl `
+            -OutFile $PackageFile `
+            -UseBasicParsing
+
+        if (-not (Test-Path $PackageFile)) {
+            throw "Download failed. Package not found."
+        }
+
+        if ((Get-Item $PackageFile).Length -lt 1MB) {
+            throw "Downloaded file is unexpectedly small."
+        }
+
+        Write-Log "Download completed."
+
+        # --------------------------------------------------
+        # EXTRACT
+        # --------------------------------------------------
+
+        $ProductFolder = Join-Path $ExtractPath `
+            ($PackageName -replace '\.zip$', '')
+
+        if (Test-Path $ProductFolder) {
+            Remove-Item $ProductFolder -Recurse -Force
+        }
+
+        New-Item -ItemType Directory `
+            -Path $ProductFolder -Force | Out-Null
+
+        Write-Log "Extracting installation package."
+
+        Expand-Archive `
+            -Path $PackageFile `
+            -DestinationPath $ProductFolder `
+            -Force
+
+        # --------------------------------------------------
+        # FIND AUTODESK INSTALLATION BATCH FILE
+        # --------------------------------------------------
+
+        $BatchFiles = @(
+            Get-ChildItem -Path $ProductFolder `
+                -Filter "Install*.bat" `
+                -Recurse `
+                -File
+        )
+
+        if ($BatchFiles.Count -ne 1) {
+            throw "Expected exactly one Install*.bat file. Found $($BatchFiles.Count)."
+        }
+
+        $BatchFile = $BatchFiles[0].FullName
+
+        Write-Log "Found deployment script: $BatchFile"
+
+        # --------------------------------------------------
+        # INSTALL
+        # --------------------------------------------------
+
+        $ProductLog = Join-Path $LogPath (
+            ($Name -replace '[^a-zA-Z0-9]', '_') + ".log"
+        )
+
+        Write-Log "Starting silent installation of $Name"
+
+        # The Autodesk Custom Install batch file must be
+        # configured for fully silent installation.
+
+        $Command = '/d /c call "' + $BatchFile +
+            '" > "' + $ProductLog + '" 2>&1'
+
+        $Process = Start-Process `
+            -FilePath $env:ComSpec `
+            -ArgumentList $Command `
+            -WorkingDirectory (Split-Path $BatchFile) `
+            -Wait `
+            -PassThru `
+            -WindowStyle Hidden
+
+        $ExitCode = $Process.ExitCode
+
+        if ($ExitCode -notin @(0, 3010)) {
+            throw "Installer returned exit code $ExitCode. See $ProductLog"
+        }
+
+        # --------------------------------------------------
+        # VERIFY INSTALLATION
+        # --------------------------------------------------
+
+        Start-Sleep -Seconds 5
+
+        if (-not (Test-ApplicationInstalled `
+            -Pattern $Installer.DetectionPattern)) {
+
+            throw "Installer exited successfully but installation detection failed."
+        }
+
+        Write-Log "$Name installed successfully."
+
+        $Results += [PSCustomObject]@{
+            Application = $Name
+            Status = if ($ExitCode -eq 3010) {
+                "Success - Reboot Required"
+            } else {
+                "Success"
+            }
+            ExitCode = $ExitCode
+        }
+
+    }
+    catch {
+
+        Write-Log "$Name FAILED: $($_.Exception.Message)" "ERROR"
+
+        $Results += [PSCustomObject]@{
+            Application = $Name
+            Status = "Failed"
+            ExitCode = -1
+        }
+
+        if (-not $ContinueOnFailure) {
+            break
+        }
+    }
+}
+
+# ==========================================================
+# FINAL REPORT
+# ==========================================================
+
+Write-Log "========================================"
+Write-Log "AUTODESK DEPLOYMENT SUMMARY"
+Write-Log "========================================"
+
+foreach ($Result in $Results) {
+
+    Write-Log (
+        "{0} | {1} | Exit Code: {2}" -f
+        $Result.Application,
+        $Result.Status,
+        $Result.ExitCode
+    )
+}
+
+$CsvPath = Join-Path $LogPath "Deployment-Results.csv"
+
+$Results | Export-Csv `
+    -Path $CsvPath `
+    -NoTypeInformation `
+    -Force
+
+$Failures = @($Results | Where-Object {
+    $_.Status -eq "Failed"
+})
+
+if ($Failures.Count -gt 0) {
+
+    Write-Log "Deployment completed with failures." "ERROR"
+    exit 1
+
+}
+
+Write-Log "All deployment targets completed successfully."
+exit 0
