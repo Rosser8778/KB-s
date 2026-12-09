@@ -1,4 +1,10 @@
 #replace zip with the proper locations this does not handle licensing and needs the installer packages packed into the zip with the bat file
+# Sign in to Autodesk Account.
+# Open Custom Install.
+# Create a deployment for the desired application and version.
+# Configure the installation options and licensing.
+# Make sure the generated Install_*.bat uses the fully silent installation command.
+# Package the entire deployment folder into a ZIP file.
 #DO NOT USE EXPERIMENTAL AND NEEDS TESTING
 
 
